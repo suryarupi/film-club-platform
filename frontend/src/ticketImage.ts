@@ -22,8 +22,9 @@ export async function downloadTicketPng(t: TicketView, qrDataUrl: string) {
 
   g.fillStyle = '#a1a1aa'; g.font = '600 15px Inter, Arial, sans-serif'; g.fillText('SEATS', 50, 290);
   g.fillStyle = '#e8b64a'; g.font = '48px "Bebas Neue", Impact, sans-serif'; g.fillText(t.seats.join('  •  '), 50, 335);
-  g.fillStyle = '#a1a1aa'; g.font = '600 15px Inter, Arial, sans-serif'; g.fillText('ROLL NO', 50, 385);
-  g.fillStyle = '#f4f4f5'; g.font = '500 24px Inter, Arial, sans-serif'; g.fillText(t.rollNumber, 50, 415);
+  g.fillStyle = '#a1a1aa'; g.font = '600 15px Inter, Arial, sans-serif'; g.fillText(t.attendees.length > 1 ? 'ATTENDEES' : 'ROLL NO', 50, 385);
+  g.fillStyle = '#f4f4f5'; g.font = '500 24px Inter, Arial, sans-serif'; const rolls = t.attendees.map((a) => a.rollNumber).join(', ');
+  g.fillText(rolls.length > 48 ? `${rolls.slice(0, 45)}…` : rolls, 50, 415);
   g.fillStyle = '#a1a1aa'; g.font = '500 16px Inter, Arial, sans-serif'; g.fillText(`Ticket ${t.reference}`, 760, 420);
 
   const img = new Image();

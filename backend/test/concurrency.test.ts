@@ -12,7 +12,7 @@ const { checkIn } = await import('../src/services/checkin.js');
 const { tokenFor } = await import('../src/services/qr.js');
 const { AppError } = await import('../src/errors.js');
 
-const sql = readFileSync(new URL('../../database/migrations/001_init.sql', import.meta.url), 'utf8');
+const sql = ['001_init.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
 let staff: string, screening: string, venue: string, seatIds: string[];
 
 async function seed(opts: { rows?: number; cols?: number; sizes?: number[]; opensOffset?: string } = {}) {
@@ -30,7 +30,8 @@ async function seed(opts: { rows?: number; cols?: number; sizes?: number[]; open
   seatIds = (await pool.query(`SELECT id FROM seats WHERE venue_id=$1 ORDER BY seat_label`, [venue])).rows.map((r) => r.id);
 }
 const book = (seats: string[], roll = `R${Math.random()}`, key = randomUUID()) =>
-  createBooking({ screeningId: screening, seatIds: seats, idempotencyKey: key, student: { rollNumber: roll, department: 'CSE' } });
+  createBooking({ screeningId: screening, seatIds: seats, idempotencyKey: key, student: { rollNumber: roll, department: 'CSE' },
+    companions: seats.slice(1).map((_, i) => ({ rollNumber: `${roll}-C${i}`, department: 'CSE' })) });
 const code = (p: Promise<unknown>) => p.then(() => 'OK', (e) => (e instanceof AppError ? e.code : `UNEXPECTED:${e.message}`));
 const activeSeatInvariant = async () => (await pool.query(
   `SELECT count(*)::int AS n FROM (SELECT seat_id FROM booking_seats WHERE screening_id=$1 AND active GROUP BY seat_id HAVING count(*)>1) x`, [screening])).rows[0].n;

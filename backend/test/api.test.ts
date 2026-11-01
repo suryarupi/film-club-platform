@@ -9,7 +9,7 @@ const { pool } = await import('../src/db.js');
 const { buildApp } = await import('../src/app.js');
 const { hashPassword } = await import('../src/auth/password.js');
 
-const migrations = ['001_init.sql', '002_sessions.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
+const migrations = ['001_init.sql', '002_sessions.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
 const ORIGIN = 'http://localhost:5173';
 const PW = 'correct-horse-battery';
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -32,7 +32,8 @@ async function seed() {
 
 const book = (seats: string[], roll = `R${Math.random().toString(36).slice(2, 8)}`, key = randomUUID()) =>
   app.inject({ method: 'POST', url: '/api/bookings', headers: { 'idempotency-key': key },
-    payload: { screeningId: screening, seatIds: seats, student: { rollNumber: roll, department: 'CSE' } } });
+    payload: { screeningId: screening, seatIds: seats, student: { rollNumber: roll, department: 'CSE' },
+      companions: seats.slice(1).map((_, i) => ({ rollNumber: `${roll}C${i}`, department: 'CSE' })) } });
 const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
   app.inject({ method: 'POST', url, payload, headers: { origin: ORIGIN, ...headers } });
 async function login(username: string) {

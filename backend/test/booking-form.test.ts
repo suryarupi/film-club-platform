@@ -7,7 +7,7 @@ if (!/test/.test(process.env.DATABASE_URL ?? '')) throw new Error('Refusing to r
 
 const { pool } = await import('../src/db.js');
 const { buildApp } = await import('../src/app.js');
-const migrations = ['001_init.sql', '002_sessions.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
+const migrations = ['001_init.sql', '002_sessions.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
 let app: Awaited<ReturnType<typeof buildApp>>;
 let screening: string, seatIds: string[];
 

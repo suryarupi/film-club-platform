@@ -47,9 +47,14 @@ export default function Ticket() {
           <h1 className="mt-2 font-display text-5xl leading-none">{d.filmName}</h1>
           <p className="mt-3 text-zinc-300">{fmtDate(d.startsAt)} · {fmtTime(d.startsAt)}</p>
           <p className="text-zinc-300">{d.venue}</p>
-          <div className="mt-6 grid grid-cols-2 gap-4">
-            <div><p className="text-xs text-muted">SEATS</p><p className="font-display text-4xl text-gold">{d.seats.join(' • ')}</p></div>
-            <div><p className="text-xs text-muted">ROLL NO</p><p className="text-xl font-semibold">{d.rollNumber}</p></div>
+          <div className="mt-6"><p className="text-xs text-muted">SEATS</p><p className="font-display text-4xl text-gold">{d.seats.join(' • ')}</p></div>
+          <div className="mt-4">
+            <p className="text-xs text-muted">{d.attendees.length > 1 ? 'ATTENDEES' : 'ROLL NO'}</p>
+            <ul className="mt-1 space-y-1">
+              {d.attendees.map((a) => (
+                <li key={a.seat} className="text-lg font-semibold">{a.rollNumber}{a.name ? ` · ${a.name}` : ''}<span className="ml-2 text-sm font-normal text-muted">Seat {a.seat}</span></li>
+              ))}
+            </ul>
           </div>
         </div>
         <div className="filmstrip" aria-hidden />

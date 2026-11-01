@@ -4,11 +4,16 @@ import { pool, withTx } from '../db.js';
 import { AppError } from '../errors.js';
 import { tokenFor } from './qr.js';
 
+export interface Person {
+  rollNumber: string; department: string; name?: string; email?: string;
+  formData?: Record<string, unknown>; // extra answers (companions only; the booker's go in BookingInput.formData)
+}
 export interface BookingInput {
   screeningId: string;
   seatIds: string[];
   idempotencyKey: string; // client-generated UUID, reused on retries / double-clicks
-  student: { rollNumber: string; department: string; name?: string; email?: string };
+  student: Person;        // the person making the booking: gets seatIds[0]
+  companions?: Person[];  // one per remaining seat, in the same order as seatIds[1..]
   formData?: Record<string, unknown>;
 }
 export interface BookingResult { bookingId: string; reference: string; seats: string[]; ticketToken: string; replayed: boolean }
@@ -20,6 +25,7 @@ function newReference(): string {
   for (const b of randomBytes(6)) s += ALPHABET[b % ALPHABET.length];
   return `SCR-${day}-${s}`;
 }
+const norm = (p: Person): Person => ({ ...p, rollNumber: p.rollNumber.trim().toUpperCase() });
 
 type Q = Pick<PoolClient, 'query'>;
 async function findByKey(q: Q, key: string, roll: string): Promise<BookingResult | null> {
@@ -43,24 +49,32 @@ export async function createBooking(input: BookingInput): Promise<BookingResult>
   const seatIds = [...new Set(input.seatIds)];
   if (seatIds.length !== input.seatIds.length || seatIds.length === 0)
     throw new AppError('INVALID_SEATS', 'Please select valid, distinct seats.', 400);
+  const student = norm(input.student);
+  const companions = (input.companions ?? []).map(norm);
   try {
-    return await withTx((c) => run(c, { ...input, seatIds }));
+    return await withTx((c) => run(c, { ...input, seatIds, student, companions }));
   } catch (e: any) {
     if (e?.code === '23505') {
       // Concurrent duplicate request: the loser waits for the winner to commit, then lands here.
       if (e.constraint === 'bookings_idempotency_key_key') {
-        const prior = await findByKey(pool, input.idempotencyKey, input.student.rollNumber);
+        const prior = await findByKey(pool, input.idempotencyKey, student.rollNumber);
         if (prior) return prior;
       }
       // Someone else committed the same seat first. The DB constraint is the final arbiter.
       if (e.constraint === 'booking_seats_active_seat_uq')
         throw new AppError('SEAT_TAKEN', 'Sorry, this seat was just booked by another user.', 409);
+      // One seat per roll number per screening, enforced by the database even under simultaneous requests.
+      if (e.constraint === 'booking_attendees_active_roll_uq') {
+        const roll = /=\([^,]*,\s*([^)]*)\)/.exec(e.detail ?? '')?.[1];
+        throw new AppError('ROLL_ALREADY_BOOKED',
+          `${roll ? `Roll number ${roll} already` : 'A roll number you entered already'} has a booking for this screening. Each person can attend only once.`, 409);
+      }
     }
     throw e;
   }
 }
 
-async function run(c: PoolClient, i: BookingInput & { seatIds: string[] }): Promise<BookingResult> {
+async function run(c: PoolClient, i: BookingInput & { seatIds: string[]; student: Person; companions: Person[] }): Promise<BookingResult> {
   const replay = await findByKey(c, i.idempotencyKey, i.student.rollNumber);
   if (replay) return replay;
 
@@ -74,6 +88,13 @@ async function run(c: PoolClient, i: BookingInput & { seatIds: string[] }): Prom
   if (s.status !== 'SCHEDULED' || !s.is_open) throw new AppError('BOOKING_CLOSED', 'Booking is currently closed.', 409);
   if (!s.allowed_booking_sizes.includes(i.seatIds.length))
     throw new AppError('INVALID_PARTY_SIZE', 'That number of seats is not allowed for this screening.', 400);
+
+  // Every seat needs a named person, and nobody can appear twice in the same booking.
+  const people = [i.student, ...i.companions];
+  if (people.length !== i.seatIds.length)
+    throw new AppError('ATTENDEES_MISMATCH', `Please enter details for all ${i.seatIds.length} ${i.seatIds.length === 1 ? 'person' : 'people'}.`, 400);
+  if (new Set(people.map((p) => p.rollNumber)).size !== people.length)
+    throw new AppError('DUPLICATE_ROLL', 'Each person needs a different roll number.', 400);
 
   // Lock seat rows in a fixed order (no deadlocks) so an admin disabling a seat can't race a booking.
   const { rows: seats } = await c.query(
@@ -101,13 +122,22 @@ async function run(c: PoolClient, i: BookingInput & { seatIds: string[] }): Prom
     `INSERT INTO booking_seats (booking_id, screening_id, seat_id)
      SELECT $1, $2, unnest($3::uuid[])`, [b.id, i.screeningId, i.seatIds]);
 
+  // Person k sits in seatIds[k]. If any roll number already holds a seat for this screening, this raises 23505 too.
+  await c.query(
+    `INSERT INTO booking_attendees (booking_id, screening_id, seat_id, roll_number, department, name, email, form_data)
+     SELECT $1, $2, t.seat_id, t.roll, t.dept, t.name, t.email, t.fd::jsonb
+       FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS t(seat_id, roll, dept, name, email, fd)`,
+    [b.id, i.screeningId, i.seatIds, people.map((p) => p.rollNumber), people.map((p) => p.department),
+     people.map((p) => p.name ?? null), people.map((p) => p.email ?? null),
+     people.map((p, k) => JSON.stringify(k === 0 ? (i.formData ?? {}) : (p.formData ?? {})))]);
+
   const ticketId = randomUUID();
   await c.query(`INSERT INTO tickets (id, booking_id) VALUES ($1,$2)`, [ticketId, b.id]);
 
   return { bookingId: b.id, reference: b.reference, seats: seats.map((x) => x.seat_label).sort(), ticketToken: tokenFor(ticketId), replayed: false };
 }
 
-/** Atomic cancellation: ticket invalidated, seats released, booking marked — all or nothing. */
+/** Atomic cancellation: ticket invalidated, seats and roll numbers released, booking marked: all or nothing. */
 export async function cancelBooking(bookingId: string, opts: { rollNumber?: string; byAdmin?: boolean } = {}): Promise<void> {
   await withTx(async (c) => {
     const { rows: [b] } = await c.query(
@@ -124,6 +154,7 @@ export async function cancelBooking(bookingId: string, opts: { rollNumber?: stri
     const t = await c.query(`UPDATE tickets SET status='CANCELLED' WHERE booking_id=$1 AND status='VALID'`, [bookingId]);
     if (t.rowCount !== 1) throw new AppError('TICKET_USED', 'This ticket has already been used.', 409);
     await c.query(`UPDATE booking_seats SET active=false WHERE booking_id=$1`, [bookingId]);
+    await c.query(`UPDATE booking_attendees SET active=false WHERE booking_id=$1`, [bookingId]);
     await c.query(`UPDATE bookings SET status='CANCELLED', cancelled_at=now() WHERE id=$1`, [bookingId]);
   });
 }

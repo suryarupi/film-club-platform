@@ -53,8 +53,10 @@ const { rows: seats } = await pool.query(`SELECT id FROM seats WHERE venue_id = 
 let n = 1;
 for (let i = 0; i < 29; i += 2) {
   const ids = seats.slice(i, Math.min(i + 2, 29)).map((s) => s.id);
+  const roll = `DEMO${String(n++).padStart(3, '0')}`;
   await createBooking({ screeningId: almost, seatIds: ids, idempotencyKey: randomUUID(),
-    student: { rollNumber: `DEMO${String(n++).padStart(3, '0')}`, department: 'CSE' } });
+    student: { rollNumber: roll, department: 'CSE' },
+    companions: ids.slice(1).map((_, k) => ({ rollNumber: `${roll}G${k}`, department: 'CSE' })) });
 }
 console.log('Demo data created: 2 venues, 4 screenings (1 almost full, 1 not open yet, 1 past).');
 await pool.end();

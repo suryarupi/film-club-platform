@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ApiError, api, type FormField, type Seat } from '../api';
+import { ApiError, api, type FormField, type PersonInput, type Seat } from '../api';
 import { useLoad } from '../hooks';
 import { STATUS, fmtDate, fmtTime, loadProfile, saveProfile, saveTicket, uuid } from '../utils';
 import { ErrorBox, Loading } from '../components/Feedback';
@@ -11,6 +11,9 @@ const BASE_FIELDS: FormField[] = [
   { key: 'rollNumber', label: 'College roll number', type: 'text', required: true, validation: { pattern: '^[A-Za-z0-9-]{3,20}$' } },
   { key: 'department', label: 'Department', type: 'text', required: true, validation: { maxLength: 50 } },
 ];
+type Person = Record<string, string>;
+// These errors send the student back to the details step.
+const DETAIL_ERRORS = ['INVALID_FORM', 'ROLL_ALREADY_BOOKED', 'DUPLICATE_ROLL', 'ATTENDEES_MISMATCH'];
 
 // Friendly client-side checks. The server repeats every check and is the real authority.
 function check(f: FormField, raw: string): string {
@@ -27,9 +30,9 @@ function check(f: FormField, raw: string): string {
   return '';
 }
 
-function Field({ f, value, error, onChange }: { f: FormField; value: string; error?: string; onChange: (v: string) => void }) {
-  const id = `f-${f.key}`, errId = `${id}-err`;
-  const cls = 'mt-1 w-full rounded-lg border border-line bg-panel px-3 py-2.5 text-base';
+function Field({ f, idPrefix, value, error, onChange }: { f: FormField; idPrefix: string; value: string; error?: string; onChange: (v: string) => void }) {
+  const id = `${idPrefix}-${f.key}`, errId = `${id}-err`;
+  const cls = 'mt-1 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-base';
   return (
     <div>
       <label htmlFor={id} className="text-sm font-medium">
@@ -60,7 +63,8 @@ export default function Book() {
   const [size, setSize] = useState<number | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const profile = useMemo(loadProfile, []);
-  const [values, setValues] = useState<Record<string, string>>({ rollNumber: profile.rollNumber ?? '', department: profile.department ?? '' });
+  // One entry per seat: people[0] is you, the rest are the people you are booking for.
+  const [people, setPeople] = useState<Person[]>([{ rollNumber: profile.rollNumber ?? '', department: profile.department ?? '' }]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -101,6 +105,7 @@ export default function Book() {
       </div>
     );
 
+  // Seats in reading order. Person k gets seat k, both here and on the server.
   const pickedSeats = (seats ?? []).filter((x) => picked.includes(x.id)).sort((a, b) => a.y - b.y || a.x - b.x);
 
   const toggle = (seat: Seat) => {
@@ -109,30 +114,48 @@ export default function Book() {
     setNotice(''); setPicked([...picked, seat.id]);
   };
 
+  const goDetails = () => { setPeople((p) => Array.from({ length: size ?? 1 }, (_, i) => p[i] ?? {})); setNotice(''); setStep(2); };
+  const setValue = (i: number, k: string, v: string) => setPeople((ps) => ps.map((p, n) => (n === i ? { ...p, [k]: v } : p)));
+
   const validateDetails = () => {
     const e: Record<string, string> = {};
-    for (const f of fields) { const m = check(f, values[f.key] ?? ''); if (m) e[f.key] = m; }
+    const seen = new Map<string, number>();
+    people.forEach((p, i) => {
+      for (const f of fields) { const m = check(f, p[f.key] ?? ''); if (m) e[`${i}.${f.key}`] = m; }
+      const roll = (p.rollNumber ?? '').trim().toUpperCase();
+      if (roll && !e[`${i}.rollNumber`]) {
+        if (seen.has(roll)) e[`${i}.rollNumber`] = `Same roll number as Person ${seen.get(roll)! + 1}. Each person needs their own.`;
+        else seen.set(roll, i);
+      }
+    });
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+
+  const extras = (p: Person) => {
+    const o: Record<string, string> = {};
+    for (const f of fields) if (f.key !== 'rollNumber' && f.key !== 'department' && p[f.key]?.trim()) o[f.key] = p[f.key]!.trim();
+    return o;
+  };
+  const person = (p: Person): PersonInput => ({
+    rollNumber: p.rollNumber!.trim(), department: p.department!.trim(), name: p.name?.trim() || undefined, email: p.email?.trim() || undefined,
+  });
 
   const submit = async () => {
     setSubmitting(true); setNotice('');
     const timer = setTimeout(() => setSlow(true), 3000);
     try {
-      const formData: Record<string, string> = {};
-      for (const f of fields) if (f.key !== 'rollNumber' && f.key !== 'department' && values[f.key]?.trim()) formData[f.key] = values[f.key]!.trim();
-      const r = await api.createBooking(id, picked,
-        { rollNumber: values.rollNumber!.trim(), department: values.department!.trim(), name: formData.name, email: formData.email },
-        formData, key.current);
-      saveProfile({ rollNumber: values.rollNumber!.trim(), department: values.department!.trim() });
+      const [me, ...others] = people;
+      const r = await api.createBooking(id, pickedSeats.map((x) => x.id), person(me!), extras(me!),
+        others.map((p) => ({ ...person(p), formData: extras(p) })), key.current);
+      saveProfile({ rollNumber: me!.rollNumber!.trim(), department: me!.department!.trim() });
       saveTicket({ token: r.ticketToken, film: s.filmName, seats: r.seats, startsAt: s.startsAt });
       nav(`/ticket/${encodeURIComponent(r.ticketToken)}`, { replace: true });
     } catch (e) {
       const err = e as ApiError;
       setNotice(err.message);
       if (err.code === 'SEAT_TAKEN' || err.code === 'SEAT_NOT_BOOKABLE') { setPicked([]); await refreshSeats(); setStep(1); }
-      else if (err.code === 'INVALID_FORM') setStep(2);
+      else if (DETAIL_ERRORS.includes(err.code)) setStep(2);
     } finally { clearTimeout(timer); setSubmitting(false); setSlow(false); }
   };
 
@@ -157,6 +180,7 @@ export default function Book() {
       {step === 0 && (
         <section className="mt-4">
           <h2 className="text-xl font-semibold">How many people are coming?</h2>
+          <p className="mt-1 text-sm text-muted">Each person gets a seat and needs their own roll number. Everyone can attend a screening only once.</p>
           <div className="mt-4 flex flex-wrap gap-3">
             {s.allowedBookingSizes.map((n) => (
               <button key={n} aria-pressed={size === n} onClick={() => { setSize(n); setPicked(picked.slice(0, n)); }}
@@ -178,17 +202,25 @@ export default function Book() {
           </div>
           <div className="mt-8 flex gap-3">
             <button onClick={() => setStep(0)} className={`${btn} border border-line`}>Back</button>
-            <button disabled={picked.length !== size} onClick={() => { setNotice(''); setStep(2); }} className={`${btn} bg-gold text-ink`}>Continue</button>
+            <button disabled={picked.length !== size} onClick={goDetails} className={`${btn} bg-gold text-ink`}>Continue</button>
           </div>
         </section>
       )}
 
       {step === 2 && (
         <section className="mt-4">
-          <h2 className="text-xl font-semibold">Your details</h2>
-          <div className="mt-4 space-y-4">
-            {fields.map((f) => <Field key={f.key} f={f} value={values[f.key] ?? ''} error={errors[f.key]} onChange={(v) => setValues({ ...values, [f.key]: v })} />)}
-          </div>
+          <h2 className="text-xl font-semibold">{people.length === 1 ? 'Your details' : `Details for all ${people.length} people`}</h2>
+          {people.length > 1 && <p className="mt-1 text-sm text-muted">Person 1 is you. Add the people you are booking for. Each seat needs a different roll number.</p>}
+          {people.map((p, i) => (
+            <fieldset key={i} className="mt-5 rounded-xl border border-line bg-panel p-4 sm:p-5">
+              <legend className="px-2 font-display text-2xl text-gold">Person {i + 1}{i === 0 ? ' (you)' : ''} · Seat {pickedSeats[i]?.label}</legend>
+              <div className="space-y-4">
+                {fields.map((f) => (
+                  <Field key={f.key} f={f} idPrefix={`p${i}`} value={p[f.key] ?? ''} error={errors[`${i}.${f.key}`]} onChange={(v) => setValue(i, f.key, v)} />
+                ))}
+              </div>
+            </fieldset>
+          ))}
           <div className="mt-8 flex gap-3">
             <button onClick={() => setStep(1)} className={`${btn} border border-line`}>Back</button>
             <button onClick={() => { if (validateDetails()) { setNotice(''); setStep(3); } }} className={`${btn} bg-gold text-ink`}>Review booking</button>
@@ -200,15 +232,19 @@ export default function Book() {
         <section className="mt-4">
           <h2 className="text-xl font-semibold">Review and confirm</h2>
           <dl className="mt-4 divide-y divide-line rounded-xl border border-line bg-panel text-sm">
-            {([
-              ['Film', s.filmName], ['Date', fmtDate(s.startsAt)], ['Time', fmtTime(s.startsAt)], ['Venue', s.venue.name],
-              ['Seats', pickedSeats.map((x) => x.label).join(', ')],
-              ...fields.map((f) => [f.label, values[f.key]?.trim() || '—'] as [string, string]),
-            ] as [string, string][]).map(([k, v]) => (
+            {([['Film', s.filmName], ['Date', fmtDate(s.startsAt)], ['Time', fmtTime(s.startsAt)], ['Venue', s.venue.name]] as [string, string][]).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4 px-4 py-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium">{v}</dd></div>
             ))}
           </dl>
-          <p className="mt-3 text-sm text-muted">This screening is free. Your QR ticket appears right after you confirm.</p>
+          {people.map((p, i) => (
+            <dl key={i} className="mt-4 divide-y divide-line rounded-xl border border-line bg-panel text-sm">
+              <div className="px-4 py-2 font-display text-xl text-gold">Person {i + 1}{i === 0 ? ' (you)' : ''} · Seat {pickedSeats[i]?.label}</div>
+              {fields.map((f) => (
+                <div key={f.key} className="flex justify-between gap-4 px-4 py-2.5"><dt className="text-muted">{f.label}</dt><dd className="text-right font-medium">{p[f.key]?.trim() || '—'}</dd></div>
+              ))}
+            </dl>
+          ))}
+          <p className="mt-3 text-sm text-muted">This screening is free. One QR ticket covers everyone in this booking.</p>
           {slow && <p role="status" className="mt-3 text-sm text-amber-200">High traffic right now. Your request is being processed. Please don't close this page.</p>}
           <div className="mt-6 flex gap-3">
             <button disabled={submitting} onClick={() => setStep(2)} className={`${btn} border border-line`}>Back</button>

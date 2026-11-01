@@ -7,16 +7,19 @@ import { getScreening, getSeatMap, listScreenings } from '../services/screenings
 import { cancelByToken, getTicketView } from '../services/tickets.js';
 
 const Uuid = z.string().uuid();
+const Roll = z.string().trim().min(3).max(20).regex(/^[A-Za-z0-9-]+$/, 'Letters, numbers and dashes only').transform((x) => x.toUpperCase());
+const Person = z.object({
+  rollNumber: Roll,
+  department: z.string().trim().min(1).max(50),
+  name: z.string().trim().max(100).optional(),
+  email: z.string().trim().email().max(200).optional(),
+});
 const BookingBody = z.object({
   screeningId: Uuid,
   seatIds: z.array(Uuid).min(1).max(10),
-  student: z.object({
-    rollNumber: z.string().trim().min(3).max(20).regex(/^[A-Za-z0-9-]+$/, 'Letters, numbers and dashes only').transform((s) => s.toUpperCase()),
-    department: z.string().trim().min(1).max(50),
-    name: z.string().trim().max(100).optional(),
-    email: z.string().trim().email().max(200).optional(),
-  }),
-  formData: z.record(z.unknown()).optional(),
+  student: Person, // the person booking: gets the first seat
+  companions: z.array(Person.extend({ formData: z.record(z.unknown()).optional() })).max(9).default([]), // one per extra seat, in seat order
+  formData: z.record(z.unknown()).optional(), // the booker's extra answers
 });
 const TokenBody = z.object({ token: z.string().min(10).max(200) });
 
@@ -42,8 +45,14 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
     const key = z.string().uuid().safeParse(req.headers['idempotency-key']);
     if (!key.success) throw new AppError('MISSING_IDEMPOTENCY_KEY', 'Something went wrong. Please refresh and try again.', 400);
     const body = BookingBody.parse(req.body);
+    if (body.companions.length !== body.seatIds.length - 1)
+      throw new AppError('ATTENDEES_MISMATCH', `Please enter details for all ${body.seatIds.length} ${body.seatIds.length === 1 ? 'person' : 'people'}.`, 400);
     const formData = await validateFormData(body.screeningId, body.formData ?? {});
-    const result = await createBooking({ ...body, formData, idempotencyKey: key.data });
+    const companions = [];
+    for (const c of body.companions) companions.push({ ...c, formData: await validateFormData(body.screeningId, c.formData ?? {}) });
+    const result = await createBooking({
+      screeningId: body.screeningId, seatIds: body.seatIds, idempotencyKey: key.data, student: body.student, companions, formData,
+    });
     return reply.status(result.replayed ? 200 : 201).send(result);
   });
 

@@ -9,7 +9,7 @@ const { pool } = await import('../src/db.js');
 const { buildApp } = await import('../src/app.js');
 const { hashPassword } = await import('../src/auth/password.js');
 
-const migrations = ['001_init.sql', '002_sessions.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
+const migrations = ['001_init.sql', '002_sessions.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
 const ORIGIN = 'http://localhost:5173';
 const PW = 'correct-horse-battery';
 type M = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -38,7 +38,8 @@ const seatsOf = async (venueId: string) =>
   (await call('GET', `/api/admin/venues/${venueId}/seats`)).json().seats as { id: string; label: string; x: number; y: number; kind: string }[];
 const book = (screeningId: string, seatIds: string[], roll = `R${Math.random().toString(36).slice(2, 8)}`) =>
   app.inject({ method: 'POST', url: '/api/bookings', headers: { 'idempotency-key': randomUUID() },
-    payload: { screeningId, seatIds, student: { rollNumber: roll, department: 'CSE' } } });
+    payload: { screeningId, seatIds, student: { rollNumber: roll, department: 'CSE' },
+      companions: seatIds.slice(1).map((_, i) => ({ rollNumber: `${roll}C${i}`, department: 'CSE' })) } });
 
 beforeAll(async () => {
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');

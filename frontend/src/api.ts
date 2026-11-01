@@ -16,8 +16,11 @@ export interface Seat { id: string; label: string; row: string; section: string;
 export interface TicketView {
   token: string; status: 'VALID' | 'USED' | 'CANCELLED'; reference: string; filmName: string; startsAt: string; endsAt: string;
   venue: string; rollNumber: string; seats: string[]; checkedInAt: string | null;
+  attendees: { seat: string; rollNumber: string; name: string | null }[];
 }
 export interface BookingResult { bookingId: string; reference: string; seats: string[]; ticketToken: string; replayed: boolean }
+
+export interface PersonInput { rollNumber: string; department: string; name?: string; email?: string }
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number) { super(message); }
@@ -48,13 +51,13 @@ export const api = {
   getSeats: async (id: string) => (await request<{ seats: Seat[] }>(`/api/screenings/${id}/seats`)).seats,
   getTicket: (token: string) => request<TicketView>(`/api/tickets/${encodeURIComponent(token)}`),
   cancelTicket: (token: string) => request<{ ok: true }>('/api/tickets/cancel', { method: 'POST', body: JSON.stringify({ token }) }),
+  // person k gets seatIds[k]; the first person is the one booking, the rest are companions.
   createBooking: (
-    screeningId: string, seatIds: string[],
-    student: { rollNumber: string; department: string; name?: string; email?: string },
-    formData: Record<string, string>, idempotencyKey: string,
+    screeningId: string, seatIds: string[], student: PersonInput, formData: Record<string, string>,
+    companions: (PersonInput & { formData: Record<string, string> })[], idempotencyKey: string,
   ) =>
     request<BookingResult>('/api/bookings', {
       method: 'POST', headers: { 'idempotency-key': idempotencyKey },
-      body: JSON.stringify({ screeningId, seatIds, student, formData }),
+      body: JSON.stringify({ screeningId, seatIds, student, formData, companions }),
     }, 20000),
 };
