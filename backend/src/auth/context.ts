@@ -36,7 +36,7 @@ export function installAuth(app: FastifyInstance) {
     const token = req.cookies[config.cookieName];
     req.admin = token ? await lookup(token) : null;
     const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    if (req.admin && unsafe && req.headers.origin !== config.allowedOrigin)
+    if (req.admin && unsafe && !config.allowedOrigins.includes(req.headers.origin ?? ''))
       throw new AppError('BAD_ORIGIN', 'Request blocked.', 403);
   });
 }

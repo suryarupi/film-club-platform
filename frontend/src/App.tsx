@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
+import { AuthProvider, useAuth } from './auth';
+import RequireStaff from './components/RequireStaff';
 import { CLUB } from './utils';
 import Home from './pages/Home';
 import Screenings from './pages/Screenings';
@@ -8,6 +10,12 @@ import ScreeningDetail from './pages/ScreeningDetail';
 import Book from './pages/Book';
 import Ticket from './pages/Ticket';
 import MyTickets from './pages/MyTickets';
+import StaffLogin from './pages/StaffLogin';
+import Validate from './pages/Validate';
+import { Loading } from './components/Feedback';
+
+// The QR-reading library is big, so it is only downloaded when staff open the scanner. Students never pay for it.
+const Scan = lazy(() => import('./pages/Scan'));
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -18,6 +26,7 @@ function ScrollToTop() {
 const nav = ({ isActive }: { isActive: boolean }) => `rounded px-2 py-1 text-sm transition hover:text-gold ${isActive ? 'text-gold' : 'text-zinc-300'}`;
 
 function Header() {
+  const { user, logout } = useAuth();
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-ink/85 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
@@ -27,6 +36,8 @@ function Header() {
         <nav aria-label="Main" className="flex gap-3">
           <NavLink to="/screenings" className={nav}>Screenings</NavLink>
           <NavLink to="/my-tickets" className={nav}>My tickets</NavLink>
+          {user && <NavLink to="/scan" className={nav}>Scanner</NavLink>}
+          {user && <button onClick={logout} className="rounded px-2 py-1 text-sm text-zinc-300 hover:text-gold">Sign out</button>}
         </nav>
       </div>
     </header>
@@ -42,6 +53,7 @@ function Footer() {
         <p><span className="font-display text-xl tracking-wider text-zinc-200">{CLUB.name}</span> · Free screenings for students</p>
         <ul className="flex gap-4">
           {links.map(([label, url]) => <li key={label}><a className="hover:text-gold" href={url} target="_blank" rel="noreferrer">{label}</a></li>)}
+          <li><Link className="hover:text-gold" to="/staff/login">Staff</Link></li>
         </ul>
       </div>
     </footer>
@@ -60,11 +72,13 @@ function NotFound() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <BrowserRouter>
+      <AuthProvider>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <ScrollToTop />
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-gold focus:px-3 focus:py-2 focus:text-ink">Skip to content</a>
         <Header />
         <main id="main">
+          <Suspense fallback={<Loading />}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/screenings" element={<Screenings />} />
@@ -72,11 +86,16 @@ export default function App() {
             <Route path="/screenings/:id/book" element={<Book />} />
             <Route path="/ticket/:token" element={<Ticket />} />
             <Route path="/my-tickets" element={<MyTickets />} />
+            <Route path="/staff/login" element={<StaffLogin />} />
+            <Route path="/scan" element={<RequireStaff><Scan /></RequireStaff>} />
+            <Route path="/validate/:token" element={<RequireStaff><Validate /></RequireStaff>} />
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </Suspense>
         </main>
         <Footer />
       </BrowserRouter>
+      </AuthProvider>
     </MotionConfig>
   );
 }

@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { useLoad } from '../hooks';
+import { useLiveSeats, useLoad } from '../hooks';
 import { STATUS, fmtDate, fmtDateTime, fmtTime } from '../utils';
 import { ErrorBox, Loading } from '../components/Feedback';
 import Poster from '../components/Poster';
@@ -13,6 +13,7 @@ export default function ScreeningDetail() {
   const { id = '' } = useParams();
   const sc = useLoad(() => api.getScreening(id), [id]);
   const seats = useLoad(() => api.getSeats(id), [id]);
+  useLiveSeats(id, () => { seats.refresh(); sc.refresh(); });
   const s = sc.data;
 
   if (sc.loading) return <Loading label="Loading screening…" />;

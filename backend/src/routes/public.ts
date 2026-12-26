@@ -1,9 +1,11 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { pool } from '../db.js';
 import { AppError } from '../errors.js';
 import { createBooking } from '../services/booking.js';
 import { validateFormData } from '../services/formFields.js';
 import { getScreening, getSeatMap, listScreenings } from '../services/screenings.js';
+import { subscribe } from '../services/realtime.js';
 import { cancelByToken, getTicketView } from '../services/tickets.js';
 
 const Uuid = z.string().uuid();
@@ -38,6 +40,25 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
     const seats = await getSeatMap(id);
     if (seats.length === 0) throw new AppError('NOT_FOUND', 'Screening not found.', 404);
     return { seats };
+  });
+
+  // Live updates (Server-Sent Events). The message only says "something changed"; the browser then re-reads the seat map,
+  // so the database stays the single source of truth and a missed message can never show wrong data for long.
+  app.get('/api/screenings/:id/stream', async (req, reply) => {
+    const { id } = z.object({ id: Uuid }).parse(req.params);
+    const exists = await pool.query(`SELECT 1 FROM screenings WHERE id = $1 AND status <> 'DRAFT'`, [id]);
+    if (!exists.rowCount) throw new AppError('NOT_FOUND', 'Screening not found.', 404);
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    res.write('retry: 3000\n\n');
+    let timer: NodeJS.Timeout | undefined;
+    const off = subscribe(id, () => { // a burst of bookings becomes one message per 250 ms
+      if (timer) return;
+      timer = setTimeout(() => { timer = undefined; res.write('event: seats\ndata: changed\n\n'); }, 250);
+    });
+    const beat = setInterval(() => res.write(': ping\n\n'), 25_000); // keeps phones and proxies from closing an idle connection
+    req.raw.on('close', () => { off(); clearInterval(beat); if (timer) clearTimeout(timer); });
   });
 
   // 60/min/IP: generous on purpose — a whole hostel can share one campus-wifi IP.

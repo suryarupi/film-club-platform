@@ -5,7 +5,8 @@ import { pool } from '../db.js';
 import { audit } from '../services/audit.js';
 import { checkIn, peekTicket } from '../services/checkin.js';
 
-const ScanBody = z.object({ token: z.string().min(1).max(200), screeningId: z.string().uuid() });
+// screeningId is optional: when staff have chosen tonight's screening it is checked, otherwise the ticket's own screening is used.
+const ScanBody = z.object({ token: z.string().min(1).max(200), screeningId: z.string().uuid().optional() });
 const staffOrAdmin = requireRole('STAFF', 'SUPER_ADMIN');
 
 export const staffRoutes: FastifyPluginAsync = async (app) => {

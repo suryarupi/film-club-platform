@@ -20,6 +20,14 @@ export interface TicketView {
 }
 export interface BookingResult { bookingId: string; reference: string; seats: string[]; ticketToken: string; replayed: boolean }
 
+export interface Attendee { seat: string; rollNumber: string; name: string | null }
+export interface TicketInfo { ticketId: string; reference: string; film: string; startsAt: string; venue: string; seats: string[]; attendees: Attendee[] }
+export type ScanFail = 'INVALID_SIGNATURE' | 'NOT_FOUND' | 'WRONG_SCREENING' | 'CANCELLED' | 'SCREENING_CANCELLED' | 'ALREADY_USED';
+export type ScanResult =
+  | ({ ok: true; student: { rollNumber: string; name: string | null }; checkedInAt: string | null } & TicketInfo)
+  | { ok: false; reason: ScanFail; firstScannedAt?: string; ticket?: TicketInfo };
+export interface Me { username: string; role: 'SUPER_ADMIN' | 'STAFF' }
+
 export interface PersonInput { rollNumber: string; department: string; name?: string; email?: string }
 
 export class ApiError extends Error {
@@ -46,6 +54,15 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 1500
 }
 
 export const api = {
+  // ---- staff ----
+  me: async (): Promise<Me | null> => {
+    try { return await request<Me>('/api/auth/me'); }
+    catch (e) { if (e instanceof ApiError && e.status === 401) return null; throw e; }
+  },
+  login: (username: string, password: string) => request<Me>('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', body: '{}' }),
+  validate: (token: string, screeningId?: string) => request<ScanResult>('/api/tickets/validate', { method: 'POST', body: JSON.stringify({ token, screeningId }) }),
+  checkIn: (token: string, screeningId?: string) => request<ScanResult>('/api/tickets/check-in', { method: 'POST', body: JSON.stringify({ token, screeningId }) }),
   getScreenings: async () => (await request<{ screenings: Screening[] }>('/api/screenings')).screenings,
   getScreening: (id: string) => request<Screening>(`/api/screenings/${id}`),
   getSeats: async (id: string) => (await request<{ seats: Seat[] }>(`/api/screenings/${id}/seats`)).seats,

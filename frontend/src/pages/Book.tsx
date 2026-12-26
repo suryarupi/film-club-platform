@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, api, type FormField, type PersonInput, type Seat } from '../api';
-import { useLoad } from '../hooks';
+import { useLiveSeats, useLoad } from '../hooks';
 import { STATUS, fmtDate, fmtTime, loadProfile, saveProfile, saveTicket, uuid } from '../utils';
 import { ErrorBox, Loading } from '../components/Feedback';
 import SeatMap from '../components/SeatMap';
@@ -72,6 +72,8 @@ export default function Book() {
   const key = useRef(uuid()); // one key per booking attempt: double clicks and retries can never create two bookings
   const pickedRef = useRef<string[]>([]);
   pickedRef.current = picked;
+  const stepRef = useRef(0);
+  stepRef.current = step;
 
   const refreshSeats = useCallback(async () => {
     try {
@@ -81,15 +83,16 @@ export default function Book() {
       if (free.length < pickedRef.current.length) {
         setPicked(free);
         setNotice('A seat you picked was just booked by someone else. Please choose again.');
+        if (stepRef.current > 1) setStep(1); // a chosen seat is gone: go back to the seat map
       }
     } catch (e) { setSeatErr((e as Error).message); }
   }, [id]);
   useEffect(() => { refreshSeats(); }, [refreshSeats]);
+  useLiveSeats(id, refreshSeats); // seats update the moment someone else books; the timer is only a safety net
   useEffect(() => {
-    if (step !== 1) return;
-    const t = setInterval(refreshSeats, 10000);
+    const t = setInterval(refreshSeats, 30000);
     return () => clearInterval(t);
-  }, [step, refreshSeats]);
+  }, [refreshSeats]);
 
   const s = sc.data;
   const fields = useMemo(() => [...BASE_FIELDS, ...(s?.formFields ?? []).filter((f) => !BASE_FIELDS.some((b) => b.key === f.key))], [s]);

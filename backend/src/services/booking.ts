@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { pool, withTx } from '../db.js';
 import { AppError } from '../errors.js';
 import { tokenFor } from './qr.js';
+import { publishSeats } from './realtime.js';
 
 export interface Person {
   rollNumber: string; department: string; name?: string; email?: string;
@@ -52,7 +53,9 @@ export async function createBooking(input: BookingInput): Promise<BookingResult>
   const student = norm(input.student);
   const companions = (input.companions ?? []).map(norm);
   try {
-    return await withTx((c) => run(c, { ...input, seatIds, student, companions }));
+    const result = await withTx((c) => run(c, { ...input, seatIds, student, companions }));
+    if (!result.replayed) publishSeats(input.screeningId); // only after the commit: the database is the truth, this is just a nudge
+    return result;
   } catch (e: any) {
     if (e?.code === '23505') {
       // Concurrent duplicate request: the loser waits for the winner to commit, then lands here.
@@ -117,16 +120,19 @@ async function run(c: PoolClient, i: BookingInput & { seatIds: string[]; student
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, reference`,
     [i.screeningId, st.id, newReference(), i.idempotencyKey, i.seatIds.length, JSON.stringify(i.formData ?? {})]);
 
+  // Always claim seats in the same (sorted) order, and roll numbers in sorted order below. If two groups want overlapping seats
+  // in opposite orders they could otherwise each hold one and wait for the other (a deadlock). A fixed order makes that impossible.
   // If any seat is already actively booked, this INSERT raises 23505 and the whole tx rolls back.
   await c.query(
     `INSERT INTO booking_seats (booking_id, screening_id, seat_id)
-     SELECT $1, $2, unnest($3::uuid[])`, [b.id, i.screeningId, i.seatIds]);
+     SELECT $1, $2, s FROM unnest($3::uuid[]) AS s ORDER BY s`, [b.id, i.screeningId, i.seatIds]);
 
   // Person k sits in seatIds[k]. If any roll number already holds a seat for this screening, this raises 23505 too.
   await c.query(
     `INSERT INTO booking_attendees (booking_id, screening_id, seat_id, roll_number, department, name, email, form_data)
      SELECT $1, $2, t.seat_id, t.roll, t.dept, t.name, t.email, t.fd::jsonb
-       FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS t(seat_id, roll, dept, name, email, fd)`,
+       FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS t(seat_id, roll, dept, name, email, fd)
+      ORDER BY t.roll`,
     [b.id, i.screeningId, i.seatIds, people.map((p) => p.rollNumber), people.map((p) => p.department),
      people.map((p) => p.name ?? null), people.map((p) => p.email ?? null),
      people.map((p, k) => JSON.stringify(k === 0 ? (i.formData ?? {}) : (p.formData ?? {})))]);
@@ -139,9 +145,9 @@ async function run(c: PoolClient, i: BookingInput & { seatIds: string[]; student
 
 /** Atomic cancellation: ticket invalidated, seats and roll numbers released, booking marked: all or nothing. */
 export async function cancelBooking(bookingId: string, opts: { rollNumber?: string; byAdmin?: boolean } = {}): Promise<void> {
-  await withTx(async (c) => {
+  const screeningId = await withTx(async (c) => {
     const { rows: [b] } = await c.query(
-      `SELECT b.id, b.status, st.roll_number, s.cancellations_enabled,
+      `SELECT b.id, b.screening_id, b.status, st.roll_number, s.cancellations_enabled,
               (s.cancellation_deadline IS NULL OR now() < s.cancellation_deadline) AS before_deadline
          FROM bookings b JOIN students st ON st.id = b.student_id JOIN screenings s ON s.id = b.screening_id
         WHERE b.id = $1 FOR UPDATE OF b`, [bookingId]);
@@ -156,5 +162,7 @@ export async function cancelBooking(bookingId: string, opts: { rollNumber?: stri
     await c.query(`UPDATE booking_seats SET active=false WHERE booking_id=$1`, [bookingId]);
     await c.query(`UPDATE booking_attendees SET active=false WHERE booking_id=$1`, [bookingId]);
     await c.query(`UPDATE bookings SET status='CANCELLED', cancelled_at=now() WHERE id=$1`, [bookingId]);
+    return b.screening_id as string;
   });
+  publishSeats(screeningId);
 }
