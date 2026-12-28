@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -9,7 +9,7 @@ const { pool } = await import('../src/db.js');
 const { buildApp } = await import('../src/app.js');
 const { hashPassword } = await import('../src/auth/password.js');
 
-const migrations = ['001_init.sql', '002_sessions.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
+const migrations = readdirSync(new URL('../../database/migrations/', import.meta.url)).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
 const ORIGIN = 'http://localhost:5173';
 const PW = 'correct-horse-battery';
 type M = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

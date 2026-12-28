@@ -13,7 +13,7 @@ const BASE_FIELDS: FormField[] = [
 ];
 type Person = Record<string, string>;
 // These errors send the student back to the details step.
-const DETAIL_ERRORS = ['INVALID_FORM', 'ROLL_ALREADY_BOOKED', 'DUPLICATE_ROLL', 'ATTENDEES_MISMATCH'];
+const DETAIL_ERRORS = ['INVALID_FORM', 'ROLL_ALREADY_BOOKED', 'ROLL_NOT_ELIGIBLE', 'DUPLICATE_ROLL', 'ATTENDEES_MISMATCH'];
 
 // Friendly client-side checks. The server repeats every check and is the real authority.
 function check(f: FormField, raw: string): string {
@@ -26,7 +26,7 @@ function check(f: FormField, raw: string): string {
   if (f.type === 'select' && !r.options?.includes(v)) return 'Choose one of the options.';
   if (r.minLength != null && v.length < r.minLength) return `Use at least ${r.minLength} characters.`;
   if (r.maxLength != null && v.length > r.maxLength) return `Use at most ${r.maxLength} characters.`;
-  if (r.pattern && !new RegExp(r.pattern).test(v)) return 'This does not match the expected format.';
+  if (r.pattern && !new RegExp(r.pattern, f.key === 'rollNumber' ? 'i' : '').test(v)) return 'This does not match the expected format.';
   return '';
 }
 
@@ -48,6 +48,7 @@ function Field({ f, idPrefix, value, error, onChange }: { f: FormField; idPrefix
           type={f.type === 'email' ? 'email' : 'text'} inputMode={f.type === 'phone' ? 'tel' : f.type === 'number' ? 'numeric' : f.type === 'email' ? 'email' : undefined}
           autoComplete="off" onChange={(e) => onChange(e.target.value)} />
       )}
+      {f.hint && !error && <p className="mt-1 text-xs text-muted">{f.hint}</p>}
       {error && <p id={errId} role="alert" className="mt-1 text-sm text-red-300">{error}</p>}
     </div>
   );
@@ -57,6 +58,7 @@ export default function Book() {
   const { id = '' } = useParams();
   const nav = useNavigate();
   const sc = useLoad(() => api.getScreening(id), [id]);
+  const cfg = useLoad(api.getConfig, []); // the college's roll number format
   const [seats, setSeats] = useState<Seat[] | null>(null);
   const [seatErr, setSeatErr] = useState('');
   const [step, setStep] = useState(0);
@@ -95,7 +97,13 @@ export default function Book() {
   }, [refreshSeats]);
 
   const s = sc.data;
-  const fields = useMemo(() => [...BASE_FIELDS, ...(s?.formFields ?? []).filter((f) => !BASE_FIELDS.some((b) => b.key === f.key))], [s]);
+  const rollPattern = cfg.data?.rollNumberPattern ?? BASE_FIELDS[0]!.validation.pattern;
+  const rollHint = cfg.data?.rollNumberHelp;
+  const fields = useMemo(() => [
+    { ...BASE_FIELDS[0]!, validation: { pattern: rollPattern }, hint: rollHint },
+    ...BASE_FIELDS.slice(1),
+    ...(s?.formFields ?? []).filter((f) => !BASE_FIELDS.some((b) => b.key === f.key)),
+  ], [s, rollPattern, rollHint]);
 
   if (sc.loading) return <Loading label="Loading…" />;
   if (sc.error || !s) return <ErrorBox message={sc.error || 'Screening not found.'} onRetry={sc.reload} />;
@@ -213,6 +221,7 @@ export default function Book() {
       {step === 2 && (
         <section className="mt-4">
           <h2 className="text-xl font-semibold">{people.length === 1 ? 'Your details' : `Details for all ${people.length} people`}</h2>
+          {cfg.data?.rollListActive && <p className="mt-1 text-sm text-muted">Only roll numbers on the club's student list can book.</p>}
           {people.length > 1 && <p className="mt-1 text-sm text-muted">Person 1 is you. Add the people you are booking for. Each seat needs a different roll number.</p>}
           {people.map((p, i) => (
             <fieldset key={i} className="mt-5 rounded-xl border border-line bg-panel p-4 sm:p-5">

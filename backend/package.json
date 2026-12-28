@@ -9,7 +9,10 @@
     "seed:admin": "tsx --env-file=.env scripts/seed-admin.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "seed:demo": "tsx --env-file=.env scripts/seed-demo.ts"
+    "seed:demo": "tsx --env-file=.env scripts/seed-demo.ts",
+    "add-screening": "tsx --env-file=.env scripts/add-screening.ts",
+    "purge": "tsx --env-file=.env scripts/purge.ts",
+    "import-rolls": "tsx --env-file=.env scripts/import-rolls.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.1",

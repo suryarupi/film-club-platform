@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { pool } from '../db.js';
 import { AppError } from '../errors.js';
 import { createBooking } from '../services/booking.js';
@@ -9,7 +10,9 @@ import { subscribe } from '../services/realtime.js';
 import { cancelByToken, getTicketView } from '../services/tickets.js';
 
 const Uuid = z.string().uuid();
-const Roll = z.string().trim().min(3).max(20).regex(/^[A-Za-z0-9-]+$/, 'Letters, numbers and dashes only').transform((x) => x.toUpperCase());
+const Roll = z.string().trim().min(3).max(20)
+  .refine((v) => config.rollNumberRegex.test(v), { message: config.rollNumberHelp })
+  .transform((x) => x.toUpperCase());
 const Person = z.object({
   rollNumber: Roll,
   department: z.string().trim().min(1).max(50),
@@ -26,6 +29,12 @@ const BookingBody = z.object({
 const TokenBody = z.object({ token: z.string().min(10).max(200) });
 
 export const publicRoutes: FastifyPluginAsync = async (app) => {
+  // Settings the booking form needs (so the website and server always agree on the roll number rule).
+  app.get('/api/config', async () => {
+    const { rows: [r] } = await pool.query(`SELECT EXISTS (SELECT 1 FROM allowed_rolls) AS list_on`);
+    return { rollNumberPattern: config.rollNumberPattern, rollNumberHelp: config.rollNumberHelp, rollListActive: r.list_on as boolean };
+  });
+
   app.get('/api/screenings', async () => ({ screenings: await listScreenings() }));
 
   app.get('/api/screenings/:id', async (req) => {

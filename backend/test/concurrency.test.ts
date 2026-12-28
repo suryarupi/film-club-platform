@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest';
 
@@ -12,7 +12,8 @@ const { checkIn } = await import('../src/services/checkin.js');
 const { tokenFor } = await import('../src/services/qr.js');
 const { AppError } = await import('../src/errors.js');
 
-const sql = ['001_init.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
+const migDir = new URL('../../database/migrations/', import.meta.url);
+const sql = readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(new URL(f, migDir), 'utf8')).join('\n');
 let staff: string, screening: string, venue: string, seatIds: string[];
 
 async function seed(opts: { rows?: number; cols?: number; sizes?: number[]; opensOffset?: string } = {}) {

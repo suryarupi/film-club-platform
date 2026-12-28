@@ -37,6 +37,15 @@ export default function Home() {
         <div className="filmstrip" aria-hidden />
       </section>
 
+      <section className="mx-auto mt-16 max-w-3xl px-4 text-center" aria-labelledby="club">
+        <Reveal>
+          <p className="text-sm tracking-[0.3em] text-gold">THE CLUB</p>
+          <h2 id="club" className="mt-2 font-display text-5xl">Lights down. Phones away.</h2>
+          <p className="mt-4 text-lg text-zinc-300">{CLUB.about}</p>
+          <Link to="/club" className="mt-6 inline-block rounded-lg border border-line px-5 py-2.5 font-semibold transition hover:border-gold">Meet the club and our films →</Link>
+        </Reveal>
+      </section>
+
       {loading && <Loading label="Loading screenings…" />}
       {error && <ErrorBox message={error} onRetry={reload} />}
 
@@ -74,13 +83,6 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="mx-auto mt-24 max-w-3xl px-4 text-center" aria-labelledby="club">
-        <Reveal>
-          <p className="text-sm tracking-[0.3em] text-gold">THE CLUB</p>
-          <h2 id="club" className="mt-2 font-display text-5xl">Lights down. Phones away.</h2>
-          <p className="mt-4 text-lg text-zinc-300">{CLUB.about}</p>
-        </Reveal>
-      </section>
 
       {past.length > 0 && (
         <section className="mx-auto mt-24 max-w-6xl px-4" aria-labelledby="past">

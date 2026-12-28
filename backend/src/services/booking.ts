@@ -99,6 +99,16 @@ async function run(c: PoolClient, i: BookingInput & { seatIds: string[]; student
   if (new Set(people.map((p) => p.rollNumber)).size !== people.length)
     throw new AppError('DUPLICATE_ROLL', 'Each person needs a different roll number.', 400);
 
+  // If the club uploaded a list of valid roll numbers, everyone in the booking must be on it.
+  const { rows: [list] } = await c.query(`SELECT EXISTS (SELECT 1 FROM allowed_rolls) AS list_on`);
+  if (list.list_on) {
+    const { rows: ok } = await c.query(`SELECT roll_number FROM allowed_rolls WHERE roll_number = ANY($1::text[])`, [people.map((p) => p.rollNumber)]);
+    const known = new Set(ok.map((r) => r.roll_number));
+    const unknown = people.map((p) => p.rollNumber).filter((r) => !known.has(r));
+    if (unknown.length)
+      throw new AppError('ROLL_NOT_ELIGIBLE', `Roll number ${unknown.join(', ')} is not on the club's student list. Please check it.`, 400);
+  }
+
   // Lock seat rows in a fixed order (no deadlocks) so an admin disabling a seat can't race a booking.
   const { rows: seats } = await c.query(
     `SELECT id, seat_label, kind FROM seats

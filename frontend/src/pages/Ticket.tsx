@@ -48,14 +48,18 @@ export default function Ticket() {
           <p className="mt-3 text-zinc-300">{fmtDate(d.startsAt)} · {fmtTime(d.startsAt)}</p>
           <p className="text-zinc-300">{d.venue}</p>
           <div className="mt-6"><p className="text-xs text-muted">SEATS</p><p className="font-display text-4xl text-gold">{d.seats.join(' • ')}</p></div>
-          <div className="mt-4">
-            <p className="text-xs text-muted">{d.attendees.length > 1 ? 'ATTENDEES' : 'ROLL NO'}</p>
-            <ul className="mt-1 space-y-1">
-              {d.attendees.map((a) => (
-                <li key={a.seat} className="text-lg font-semibold">{a.rollNumber}{a.name ? ` · ${a.name}` : ''}<span className="ml-2 text-sm font-normal text-muted">Seat {a.seat}</span></li>
-              ))}
-            </ul>
-          </div>
+          {d.detailsErased ? (
+            <p className="mt-4 text-sm text-muted">Personal details were removed after the screening.</p>
+          ) : (
+            <div className="mt-4">
+              <p className="text-xs text-muted">{d.attendees.length > 1 ? 'ATTENDEES' : 'ROLL NO'}</p>
+              <ul className="mt-1 space-y-1">
+                {d.attendees.map((a) => (
+                  <li key={a.seat} className="text-lg font-semibold">{a.rollNumber}{a.name ? ` · ${a.name}` : ''}<span className="ml-2 text-sm font-normal text-muted">Seat {a.seat}</span></li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
         <div className="filmstrip" aria-hidden />
         <div className="flex flex-col items-center gap-4 p-6 sm:p-8">

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -9,7 +9,8 @@ if (!/test/.test(process.env.DATABASE_URL ?? '')) throw new Error('Refusing to r
 const { pool } = await import('../src/db.js');
 const { buildApp } = await import('../src/app.js');
 const { hashPassword } = await import('../src/auth/password.js');
-const migrations = ['001_init.sql', '002_sessions.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8'));
+const migDir = new URL('../../database/migrations/', import.meta.url);
+const migrations = readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(new URL(f, migDir), 'utf8'));
 const PW = 'correct-horse-battery';
 const O1 = 'http://localhost:5173', O2 = 'http://192.168.0.100:5173';
 let app: Awaited<ReturnType<typeof buildApp>>;

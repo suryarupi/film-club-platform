@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { it, expect } from 'vitest';
 process.env.TICKET_HMAC_SECRET ??= 'test-secret-test-secret-test-secret-123';
 const { pool } = await import('../src/db.js');
 const { createBooking } = await import('../src/services/booking.js');
-const sql = ['001_init.sql', '003_attendees.sql'].map((f) => readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), 'utf8')).join('\n');
+const migDir = new URL('../../database/migrations/', import.meta.url);
+const sql = readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(new URL(f, migDir), 'utf8')).join('\n');
 
 it('overlapping groups booking the same seats in opposite orders never deadlock', async () => {
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;'); await pool.query(sql);
